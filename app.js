@@ -331,7 +331,6 @@ async function fetchExams() {
 // POPULATE DROPDOWN KELAS OTOMATIS SESUAI ANGKATAN ACTIVE SERVER
 function populateClassDropdowns() {
     const serverKey = window.currentServerKey || (typeof getActiveServerKey === 'function' ? getActiveServerKey() : 'XI');
-    const selectAdd = document.getElementById('inputClass');
     const selectEdit = document.getElementById('editClass');
 
     let optionsHtml = `<option value="SEMUA">🌐 Semua Kelas di Angkatan Ini</option><optgroup label="Pilih Rombel Spesifik">`;
@@ -340,7 +339,6 @@ function populateClassDropdowns() {
     }
     optionsHtml += `</optgroup>`;
 
-    if (selectAdd) selectAdd.innerHTML = optionsHtml;
     if (selectEdit) selectEdit.innerHTML = optionsHtml;
 
     populateMultiClassCheckboxes();
@@ -385,7 +383,7 @@ function syncMultiClassDropdownUI() {
 
     if (labelEl) {
         if (selected.length === 0) {
-            labelEl.innerText = '☑️ Pilih beberapa rombel acak (opsional)...';
+            labelEl.innerText = '☑️ Pilih rombel (kosongkan = semua kelas angkatan)...';
             labelEl.className = 'truncate text-slate-600';
         } else {
             labelEl.innerText = `✅ ${selected.length} Rombel: ${selected.join(', ')}`;
@@ -430,11 +428,6 @@ async function populateMultiClassCheckboxes() {
 }
 
 function onMultiClassCheckboxChange() {
-    const checked = getSelectedMultiClasses();
-    const selectAdd = document.getElementById('inputClass');
-    if (selectAdd && checked.length > 0 && selectAdd.value === 'SEMUA') {
-        selectAdd.value = checked[0];
-    }
     syncMultiClassDropdownUI();
 }
 
@@ -796,22 +789,26 @@ if (addExamForm) {
     addExamForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const client = getSupabase();
-        if (!client) return;
+        if (!client) {
+            showModernAlert('Koneksi database belum siap!', 'Gagal', 'error');
+            return;
+        }
 
-        const selectedClass = document.getElementById('inputClass').value;
         const multiClasses = getSelectedMultiClasses();
         const subject_name = document.getElementById('inputSubject').value.trim();
         const form_url = document.getElementById('inputUrl').value.trim();
-        const start_time = document.getElementById('inputStartTime').value ? new Date(document.getElementById('inputStartTime').value).toISOString() : null;
-        const end_time = document.getElementById('inputEndTime').value ? new Date(document.getElementById('inputEndTime').value).toISOString() : null;
+        const start_time = document.getElementById('inputStartTime').value
+            ? new Date(document.getElementById('inputStartTime').value).toISOString()
+            : null;
+        const end_time = document.getElementById('inputEndTime').value
+            ? new Date(document.getElementById('inputEndTime').value).toISOString()
+            : null;
 
         let targetClasses = [];
         if (multiClasses.length > 0) {
             targetClasses = [...new Set(multiClasses)];
-        } else if (selectedClass === 'SEMUA') {
-            targetClasses = await getAvailableClassesForCurrentServer(client);
         } else {
-            targetClasses = [selectedClass];
+            targetClasses = await getAvailableClassesForCurrentServer(client);
         }
 
         const rowsToInsert = targetClasses.map(cls => ({
