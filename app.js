@@ -194,6 +194,10 @@ function switchTab(tabName) {
 
     if (activeTab) activeTab.classList.remove('hidden');
     if (activeNav) activeNav.classList.add('active', 'bg-slate-800');
+
+    if (tabName === 'history' && (!allExamsData || allExamsData.length === 0)) {
+        fetchExams().then(() => fetchHistory());
+    }
 }
 
 function closeEditModal(modalId) {
@@ -301,16 +305,17 @@ async function saveGlobalSettings(syncAll = false) {
 }
 
 // ==========================================
-// 2. MANAJEMEN SOAL UJIAN (PENCARIAN, FILTER & AUTOMATION DROPDOWN)
+// 2. MANAJEMEN SOAL UJIAN (SIMPEL, EDIT UNIVERSAL & KELOMPOK MAPEL + LINK)
 // ==========================================
 let allExamsData = [];
 let filteredExamsData = [];
+let expandedExamGroups = new Set();
 
 async function fetchExams() {
     const client = getSupabase();
     if (!client) return;
 
-    const { data, error } = await client.from('exams').select('*').order('created_at', { ascending: false });
+    const { data, error } = await client.from('exams').select('*').order('id', { ascending: false });
 
     if (!error && data) {
         allExamsData = data;
@@ -337,6 +342,113 @@ function populateClassDropdowns() {
 
     if (selectAdd) selectAdd.innerHTML = optionsHtml;
     if (selectEdit) selectEdit.innerHTML = optionsHtml;
+
+    populateMultiClassCheckboxes();
+}
+
+function toggleMultiClassDropdown(event) {
+    if (event) event.stopPropagation();
+    const panel = document.getElementById('multiClassDropdownPanel');
+    const arrow = document.getElementById('multiClassDropdownArrow');
+    if (!panel) return;
+
+    const isHidden = panel.classList.contains('hidden');
+    if (isHidden) {
+        panel.classList.remove('hidden');
+        if (arrow) arrow.classList.add('rotate-180');
+    } else {
+        panel.classList.add('hidden');
+        if (arrow) arrow.classList.remove('rotate-180');
+    }
+}
+
+document.addEventListener('click', (event) => {
+    const wrapper = document.getElementById('multiClassDropdownWrapper');
+    const panel = document.getElementById('multiClassDropdownPanel');
+    const arrow = document.getElementById('multiClassDropdownArrow');
+    if (!wrapper || !panel) return;
+
+    if (!wrapper.contains(event.target)) {
+        panel.classList.add('hidden');
+        if (arrow) arrow.classList.remove('rotate-180');
+    }
+});
+
+function syncMultiClassDropdownUI() {
+    const selected = getSelectedMultiClasses();
+    const labelEl = document.getElementById('multiClassDropdownLabel');
+    const badgeEl = document.getElementById('multiClassCountBadge');
+
+    if (badgeEl) {
+        badgeEl.innerText = `${selected.length} rombel dipilih`;
+    }
+
+    if (labelEl) {
+        if (selected.length === 0) {
+            labelEl.innerText = '☑️ Pilih beberapa rombel acak (opsional)...';
+            labelEl.className = 'truncate text-slate-600';
+        } else {
+            labelEl.innerText = `✅ ${selected.length} Rombel: ${selected.join(', ')}`;
+            labelEl.className = 'truncate font-bold text-blue-700';
+        }
+    }
+
+    document.querySelectorAll('.multi-class-cb').forEach(cb => {
+        const row = cb.closest('label');
+        if (!row) return;
+        if (cb.checked) {
+            row.className = 'flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-bold text-blue-800 cursor-pointer transition';
+        } else {
+            row.className = 'flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent text-xs font-semibold text-slate-700 cursor-pointer transition';
+        }
+    });
+}
+
+async function populateMultiClassCheckboxes() {
+    const container = document.getElementById('multiClassCheckboxes');
+    if (!container) return;
+
+    const client = getSupabase();
+    const classes = await getAvailableClassesForCurrentServer(client);
+
+    container.innerHTML = classes.map(cls => `
+        <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent text-xs font-semibold text-slate-700 cursor-pointer transition">
+            <span class="flex items-center gap-2">
+                <input
+                    type="checkbox"
+                    value="${cls}"
+                    onchange="onMultiClassCheckboxChange()"
+                    class="multi-class-cb rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                >
+                <span>Kelas ${cls}</span>
+            </span>
+            <span class="text-[10px] font-mono text-slate-400">${cls}</span>
+        </label>
+    `).join('');
+
+    syncMultiClassDropdownUI();
+}
+
+function onMultiClassCheckboxChange() {
+    const checked = getSelectedMultiClasses();
+    const selectAdd = document.getElementById('inputClass');
+    if (selectAdd && checked.length > 0 && selectAdd.value === 'SEMUA') {
+        selectAdd.value = checked[0];
+    }
+    syncMultiClassDropdownUI();
+}
+
+function getSelectedMultiClasses() {
+    return Array.from(document.querySelectorAll('.multi-class-cb:checked'))
+        .map(cb => cb.value.trim())
+        .filter(Boolean);
+}
+
+function selectAllMultiClasses(checked) {
+    document.querySelectorAll('.multi-class-cb').forEach(cb => {
+        cb.checked = checked;
+    });
+    syncMultiClassDropdownUI();
 }
 
 // POPULATE OPTION FILTER KELAS DI TOOLBAR
@@ -345,7 +457,9 @@ function populateExamFilterOptions() {
     if (!select) return;
 
     const currentVal = select.value;
-    const classes = [...new Set(allExamsData.map(e => e.student_class).filter(Boolean))].sort();
+    const classes = [...new Set(allExamsData.map(e => e.student_class).filter(Boolean))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true })
+    );
 
     select.innerHTML = `<option value="">Semua Target Rombel</option>` + 
         classes.map(c => `<option value="${c}">${c === 'SEMUA' ? '🌐 Semua Kelas' : c}</option>`).join('');
@@ -373,9 +487,6 @@ function filterExams() {
     renderExamTable();
 }
 
-// Menyimpan status grup mana yang sedang dibuka rinciannya
-let expandedExamGroups = new Set();
-
 function toggleExamGroupDetail(groupKey) {
     if (expandedExamGroups.has(groupKey)) {
         expandedExamGroups.delete(groupKey);
@@ -385,7 +496,13 @@ function toggleExamGroupDetail(groupKey) {
     renderExamTable();
 }
 
-// RENDER TABEL SOAL UJIAN (DENGAN PENGELOMPOKAN RINGKAS + TOGGLE RINCIAN)
+function formatScheduleText(startTime, endTime) {
+    const startText = startTime ? new Date(startTime).toLocaleString('id-ID') : 'Langsung';
+    const endText = endTime ? new Date(endTime).toLocaleString('id-ID') : 'Tidak dibatasi';
+    return `${startText} s/d<br>${endText}`;
+}
+
+// RENDER TABEL SOAL UJIAN (KELOMPOK BERDASARKAN NAMA MAPEL + LINK + EDIT UNIVERSAL)
 function renderExamTable() {
     const tbody = document.getElementById('examTableBody');
     const info = document.getElementById('examCountInfo');
@@ -393,21 +510,21 @@ function renderExamTable() {
 
     if (filteredExamsData.length === 0) {
         tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-400">Tidak ada data soal ditemukan</td></tr>`;
-        if (info) info.innerText = `Menampilkan 0 dari total ${allExamsData.length} soal ujian`;
+        if (info) info.innerText = `Menampilkan 0 dari total ${allExamsData.length} jadwal ujian`;
         return;
     }
 
-    // Kelompokkan item berdasarkan kesamaan subject_name, form_url, start_time, dan end_time
     const groupsMap = new Map();
     filteredExamsData.forEach(item => {
-        const key = `${(item.subject_name || '').trim().toLowerCase()}||${(item.form_url || '').trim()}||${item.start_time || ''}||${item.end_time || ''}`;
+        const cleanSubject = (item.subject_name || '').trim();
+        const cleanUrl = (item.form_url || '').trim();
+        const key = `${cleanSubject.toLowerCase()}||${cleanUrl}`;
+
         if (!groupsMap.has(key)) {
             groupsMap.set(key, {
                 key,
-                subject_name: item.subject_name,
-                form_url: item.form_url,
-                start_time: item.start_time,
-                end_time: item.end_time,
+                subject_name: cleanSubject,
+                form_url: cleanUrl,
                 items: []
             });
         }
@@ -418,111 +535,96 @@ function renderExamTable() {
     let htmlRows = '';
 
     groups.forEach((group, idx) => {
-        // Urutkan rombel di dalam grup secara natural (X-1, X-2, ..., X-10)
-        group.items.sort((a, b) => (a.student_class || '').localeCompare(b.student_class || '', undefined, { numeric: true }));
+        group.items.sort((a, b) =>
+            (a.student_class || '').localeCompare(b.student_class || '', undefined, { numeric: true })
+        );
 
-        // JIKA HANYA 1 ROMBEL: Tampilkan baris tunggal seperti biasa
-        if (group.items.length === 1) {
-            const e = group.items[0];
-            htmlRows += `
-                <tr class="hover:bg-slate-50 transition border-b border-slate-100">
-                    <td class="p-3.5 font-bold text-slate-700">
-                        <span class="px-2.5 py-1 rounded-lg ${e.student_class === 'SEMUA' ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'}">
-                            ${e.student_class || 'SEMUA'}
-                        </span>
-                    </td>
-                    <td class="p-3.5 font-semibold text-slate-800">${e.subject_name}</td>
-                    <td class="p-3.5">
-                        <button onclick="toggleExamStatus([${e.id}], ${!e.is_active})" class="px-3 py-1.5 rounded-full text-xs font-bold transition ${e.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
-                            ${e.is_active ? '🟢 TAMPIL (AKTIF)' : '🔴 DISEMBUNYIKAN'}
-                        </button>
-                    </td>
-                    <td class="p-3.5 text-xs text-slate-500 font-mono">
-                        ${e.start_time ? new Date(e.start_time).toLocaleString('id-ID') : 'Langsung'} s/d <br>
-                        ${e.end_time ? new Date(e.end_time).toLocaleString('id-ID') : 'Tidak dibatasi'}
-                    </td>
-                    <td class="p-3.5 text-center space-x-2">
-                        <button onclick='openEditExamModal(${JSON.stringify(e)})' class="text-xs bg-amber-50 text-amber-700 font-semibold px-3 py-1.5 rounded-lg hover:bg-amber-100 transition">Edit</button>
-                        <button onclick="deleteExam([${e.id}])" class="text-xs bg-red-50 text-red-600 font-semibold px-3 py-1.5 rounded-lg hover:bg-red-100 transition">Hapus</button>
-                    </td>
-                </tr>`;
-            return;
-        }
-
-        // JIKA LEBIH DARI 1 ROMBEL: Tampilkan 1 baris ringkas + tombol Rincian
         const groupId = `grp_${idx}`;
+        const isMulti = group.items.length > 1;
         const isExpanded = expandedExamGroups.has(groupId);
         const allIds = group.items.map(i => i.id);
-        const firstClass = group.items[0].student_class;
-        const lastClass = group.items[group.items.length - 1].student_class;
         const activeCount = group.items.filter(i => i.is_active).length;
         const isAllActive = activeCount === group.items.length;
         const isPartialActive = activeCount > 0 && activeCount < group.items.length;
 
-        let statusBadgeClass = 'bg-slate-200 text-slate-600 hover:bg-slate-300';
-        let statusLabel = '🔴 DISEMBUNYIKAN';
+        let statusClass = 'bg-slate-100 text-slate-600 hover:bg-slate-200';
+        let statusText = '🔴 Disembunyikan';
         if (isAllActive) {
-            statusBadgeClass = 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200';
-            statusLabel = '🟢 TAMPIL (SEMUA)';
+            statusClass = 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200';
+            statusText = isMulti ? '🟢 Tampil (Semua)' : '🟢 Tampil';
         } else if (isPartialActive) {
-            statusBadgeClass = 'bg-amber-100 text-amber-700 hover:bg-amber-200';
-            statusLabel = `🟡 SEBAGIAN (${activeCount}/${group.items.length})`;
+            statusClass = 'bg-amber-100 text-amber-700 hover:bg-amber-200';
+            statusText = `🟡 Sebagian (${activeCount}/${group.items.length})`;
         }
 
-        // Baris Induk (Ringkas)
+        const firstItem = group.items[0];
+        const uniqueSchedules = new Set(
+            group.items.map(i => `${i.start_time || ''}__${i.end_time || ''}`)
+        );
+        const scheduleHtml = isMulti && uniqueSchedules.size > 1
+            ? `<span class="text-slate-600 font-medium">Jadwal bervariasi per kelas</span>`
+            : formatScheduleText(firstItem.start_time, firstItem.end_time);
+
+        const rombelBadge = isMulti
+            ? `<button type="button" onclick="toggleExamGroupDetail('${groupId}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition">
+                    <span>${group.items.length} Rombel (${group.items[0].student_class}–${group.items[group.items.length - 1].student_class})</span>
+                    <span class="text-[10px] text-slate-500">${isExpanded ? '▲' : '▼'}</span>
+               </button>`
+            : `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">
+                    ${firstItem.student_class || 'SEMUA'}
+               </span>`;
+
+        const editPayload = encodeURIComponent(JSON.stringify({
+            ids: allIds,
+            primary: firstItem,
+            isGroup: isMulti
+        }));
+
         htmlRows += `
-            <tr class="bg-blue-50/40 hover:bg-blue-50/70 transition border-b border-slate-200">
-                <td class="p-3.5 font-bold text-slate-700">
-                    <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-700 text-xs">
-                            🌐 ${group.items.length} Rombel (${firstClass} s.d. ${lastClass})
-                        </span>
-                        <button onclick="toggleExamGroupDetail('${groupId}')" class="px-2 py-1 rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-[11px] font-semibold transition shadow-2xs">
-                            ${isExpanded ? '▲ Tutup Rincian' : '▼ Rincian'}
-                        </button>
-                    </div>
-                </td>
-                <td class="p-3.5 font-bold text-slate-800">${group.subject_name}</td>
+            <tr class="hover:bg-slate-50/90 transition border-b border-slate-100">
+                <td class="p-3.5">${rombelBadge}</td>
                 <td class="p-3.5">
-                    <button onclick="toggleExamStatus(${JSON.stringify(allIds)}, ${!isAllActive})" class="px-3 py-1.5 rounded-full text-xs font-bold transition ${statusBadgeClass}" title="Klik untuk aktif/nonaktifkan semua rombel dalam grup ini">
-                        ${statusLabel}
+                    <div class="font-bold text-slate-800 text-sm">${group.subject_name}</div>
+                    ${group.form_url ? `<a href="${group.form_url}" target="_blank" rel="noopener" class="text-[11px] text-blue-600 hover:underline break-all">${group.form_url}</a>` : ''}
+                </td>
+                <td class="p-3.5">
+                    <button type="button" onclick="toggleExamStatus(${JSON.stringify(allIds)}, ${!isAllActive})" class="px-3 py-1.5 rounded-full text-xs font-bold transition ${statusClass}">
+                        ${statusText}
                     </button>
                 </td>
-                <td class="p-3.5 text-xs text-slate-500 font-mono">
-                    ${group.start_time ? new Date(group.start_time).toLocaleString('id-ID') : 'Langsung'} s/d <br>
-                    ${group.end_time ? new Date(group.end_time).toLocaleString('id-ID') : 'Tidak dibatasi'}
+                <td class="p-3.5 text-xs text-slate-500 font-mono leading-relaxed">
+                    ${scheduleHtml}
                 </td>
-                <td class="p-3.5 text-center space-x-2">
-                    <button onclick="toggleExamGroupDetail('${groupId}')" class="text-xs bg-blue-50 text-blue-700 font-semibold px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">
-                        ${isExpanded ? 'Sembunyikan' : 'Lihat Rombel'}
+                <td class="p-3.5 text-center whitespace-nowrap space-x-1.5">
+                    <button type="button" onclick="openEditExamModalFromEncoded('${editPayload}')" class="text-xs bg-amber-50 text-amber-700 hover:bg-amber-100 font-semibold px-3 py-1.5 rounded-lg transition">
+                        Edit${isMulti ? ' Semua' : ''}
                     </button>
-                    <button onclick="deleteExam(${JSON.stringify(allIds)}, true)" class="text-xs bg-red-50 text-red-600 font-semibold px-3 py-1.5 rounded-lg hover:bg-red-100 transition">Hapus Semua</button>
+                    <button type="button" onclick="deleteExam(${JSON.stringify(allIds)}, ${isMulti})" class="text-xs bg-rose-50 text-rose-600 hover:bg-rose-100 font-semibold px-3 py-1.5 rounded-lg transition">
+                        Hapus${isMulti ? ' Semua' : ''}
+                    </button>
                 </td>
             </tr>`;
 
-        // Baris Anak (Rincian per Rombel saat toggle Rincian diklik)
-        if (isExpanded) {
+        if (isMulti && isExpanded) {
             group.items.forEach(e => {
                 htmlRows += `
-                    <tr class="bg-slate-50/80 hover:bg-slate-100/80 transition border-b border-slate-100 text-xs">
-                        <td class="py-2.5 pl-8 pr-3.5 font-bold text-slate-600">
+                    <tr class="bg-slate-50/70 hover:bg-slate-100/70 transition border-b border-slate-100 text-xs">
+                        <td class="py-2.5 pl-8 pr-3.5 font-semibold text-slate-600">
                             <span class="text-slate-400 mr-1.5">↳</span>
-                            <span class="px-2.5 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
-                                ${e.student_class}
-                            </span>
+                            <span class="px-2 py-0.5 rounded bg-white border border-slate-200 font-bold text-slate-700">${e.student_class}</span>
                         </td>
-                        <td class="py-2.5 px-3.5 text-slate-600">${e.subject_name}</td>
+                        <td class="py-2.5 px-3.5 text-slate-600 font-medium">${e.subject_name}</td>
                         <td class="py-2.5 px-3.5">
-                            <button onclick="toggleExamStatus([${e.id}], ${!e.is_active})" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition ${e.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
-                                ${e.is_active ? '🟢 TAMPIL (AKTIF)' : '🔴 DISEMBUNYIKAN'}
+                            <button type="button" onclick="toggleExamStatus([${e.id}], ${!e.is_active})" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition ${e.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
+                                ${e.is_active ? '🟢 Tampil' : '🔴 Disembunyikan'}
                             </button>
                         </td>
-                        <td class="py-2.5 px-3.5 text-[11px] text-slate-400 font-mono">
-                            ${e.start_time ? new Date(e.start_time).toLocaleString('id-ID') : 'Langsung'} s/d ${e.end_time ? new Date(e.end_time).toLocaleString('id-ID') : 'Tidak dibatasi'}
+                        <td class="py-2.5 px-3.5 text-[11px] text-slate-500 font-mono">
+                            ${formatScheduleText(e.start_time, e.end_time)}
                         </td>
-                        <td class="py-2.5 px-3.5 text-center space-x-1.5">
-                            <button onclick='openEditExamModal(${JSON.stringify(e)})' class="text-[11px] bg-amber-50 text-amber-700 font-semibold px-2.5 py-1 rounded-md hover:bg-amber-100 transition">Edit</button>
-                            <button onclick="deleteExam([${e.id}])" class="text-[11px] bg-red-50 text-red-600 font-semibold px-2.5 py-1 rounded-md hover:bg-red-100 transition">Hapus</button>
+                        <td class="py-2.5 px-3.5 text-center whitespace-nowrap space-x-1">
+                            <button type="button" onclick="openEditExamModal(${JSON.stringify(e)})" class="text-[11px] bg-amber-50 text-amber-700 hover:bg-amber-100 font-semibold px-2.5 py-1 rounded-md transition">Edit</button>
+                            <button type="button" onclick="deleteExam([${e.id}], false)" class="text-[11px] bg-rose-50 text-rose-600 hover:bg-rose-100 font-semibold px-2.5 py-1 rounded-md transition">Hapus</button>
                         </td>
                     </tr>`;
             });
@@ -530,10 +632,11 @@ function renderExamTable() {
     });
 
     tbody.innerHTML = htmlRows;
-    if (info) info.innerText = `Menampilkan ${groups.length} paket soal (${filteredExamsData.length} total rombel) dari ${allExamsData.length} jadwal ujian`;
+    if (info) {
+        info.innerText = `Menampilkan ${groups.length} mapel/paket (${filteredExamsData.length} rombel) dari ${allExamsData.length} jadwal ujian`;
+    }
 }
 
-// Mendukung update status 1 ID maupun array ID sekaligus
 async function toggleExamStatus(ids, newStatus) {
     const client = getSupabase();
     if (!client) return;
@@ -542,12 +645,11 @@ async function toggleExamStatus(ids, newStatus) {
     fetchExams();
 }
 
-// Mendukung hapus 1 ID maupun array ID (Hapus Semua dalam 1 grup)
 async function deleteExam(ids, isBulk = false) {
     const idList = Array.isArray(ids) ? ids.map(id => parseInt(id, 10)) : [parseInt(ids, 10)];
-    const msg = isBulk 
-        ? `Apakah Anda yakin ingin menghapus tautan soal ini untuk seluruh ${idList.length} rombel sekaligus?`
-        : 'Apakah Anda yakin ingin menghapus tautan soal ini?';
+    const msg = isBulk
+        ? `Hapus soal ini untuk seluruh ${idList.length} rombel sekaligus?`
+        : 'Hapus tautan soal ini?';
 
     showModernConfirm(msg, isBulk ? 'Hapus Massal Soal' : 'Hapus Soal', async () => {
         const client = getSupabase();
@@ -557,9 +659,19 @@ async function deleteExam(ids, isBulk = false) {
     });
 }
 
-function openEditExamModal(exam) {
-    document.getElementById('editExamId').value = exam.id;
-    document.getElementById('editClass').value = exam.student_class || 'SEMUA';
+function openEditExamModalFromEncoded(encodedStr) {
+    try {
+        const payload = JSON.parse(decodeURIComponent(encodedStr));
+        openEditExamModal(payload.primary, payload.ids, payload.isGroup);
+    } catch (err) {
+        console.error('Gagal membuka modal edit:', err);
+    }
+}
+
+function openEditExamModal(exam, groupIds = null, isGroup = false) {
+    const idsToUpdate = Array.isArray(groupIds) && groupIds.length > 0 ? groupIds : [exam.id];
+    document.getElementById('editExamId').value = idsToUpdate.join(',');
+    document.getElementById('editClass').value = isGroup ? 'SEMUA' : (exam.student_class || 'SEMUA');
     document.getElementById('editSubject').value = exam.subject_name || '';
     document.getElementById('editUrl').value = exam.form_url || '';
     document.getElementById('editStartTime').value = exam.start_time ? exam.start_time.slice(0, 16) : '';
@@ -569,17 +681,14 @@ function openEditExamModal(exam) {
 
 // Helper untuk mendapatkan daftar rombel KHUSUS tingkatan angkatan aktif (misal: X-1 s.d. X-8)
 async function getAvailableClassesForCurrentServer(client) {
-    // Ambil kunci angkatan aktif ('X', 'XI', atau 'XII')
     const serverKey = (window.currentServerKey || (typeof getActiveServerKey === 'function' ? getActiveServerKey() : 'XI')).trim().toUpperCase();
-    const prefix = `${serverKey}-`; // Contoh: 'X-', 'XI-', atau 'XII-'
+    const prefix = `${serverKey}-`;
 
-    // 1. Ambil daftar kelas unik dari data siswa yang sudah dimuat, lalu saring HANYA sesuai prefix angkatan
     let classesFromStudents = [...new Set((allStudentsData || [])
         .map(s => (s.student_class || '').trim().toUpperCase())
         .filter(cls => cls.startsWith(prefix))
     )].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
-    // 2. Jika allStudentsData belum terisi, ambil langsung dari tabel students Supabase dan saring sesuai prefix
     if (classesFromStudents.length === 0 && client) {
         const { data } = await client.from('students').select('student_class');
         if (data && data.length > 0) {
@@ -594,7 +703,6 @@ async function getAvailableClassesForCurrentServer(client) {
         return classesFromStudents;
     }
 
-    // 3. Fallback jika tabel students masih kosong -> buat 1..8 sesuai angkatan aktif
     const fallbackClasses = [];
     for (let i = 1; i <= 8; i++) {
         fallbackClasses.push(`${serverKey}-${i}`);
@@ -607,15 +715,33 @@ document.getElementById('editExamForm')?.addEventListener('submit', async (e) =>
     const client = getSupabase();
     if (!client) return;
 
-    const rawId = document.getElementById('editExamId').value;
-    const id = parseInt(rawId, 10);
+    const rawIds = String(document.getElementById('editExamId').value || '')
+        .split(',')
+        .map(v => parseInt(v.trim(), 10))
+        .filter(n => !Number.isNaN(n));
+
     const student_class = document.getElementById('editClass').value;
     const subject_name = document.getElementById('editSubject').value.trim();
     const form_url = document.getElementById('editUrl').value.trim();
     const start_time = document.getElementById('editStartTime').value ? new Date(document.getElementById('editStartTime').value).toISOString() : null;
     const end_time = document.getElementById('editEndTime').value ? new Date(document.getElementById('editEndTime').value).toISOString() : null;
 
-    // Jika saat Edit diubah menjadi "SEMUA", pecah menjadi baris per kelas dan hapus baris lama
+    if (student_class === 'SEMUA' && rawIds.length > 1) {
+        const { error } = await client
+            .from('exams')
+            .update({ subject_name, form_url, start_time, end_time })
+            .in('id', rawIds);
+
+        if (!error) {
+            closeEditModal('editExamModal');
+            await fetchExams();
+            showModernAlert(`Perubahan berhasil diterapkan ke seluruh ${rawIds.length} rombel!`, 'Berhasil', 'success');
+        } else {
+            showModernAlert('Gagal mengupdate soal massal: ' + error.message, 'Gagal', 'error');
+        }
+        return;
+    }
+
     if (student_class === 'SEMUA') {
         const targetClasses = await getAvailableClassesForCurrentServer(client);
         const rowsToInsert = targetClasses.map(cls => ({
@@ -629,17 +755,21 @@ document.getElementById('editExamForm')?.addEventListener('submit', async (e) =>
 
         const { error: insertErr } = await client.from('exams').insert(rowsToInsert);
         if (!insertErr) {
-            await client.from('exams').delete().eq('id', id);
+            if (rawIds.length > 0) await client.from('exams').delete().in('id', rawIds);
             closeEditModal('editExamModal');
             await fetchExams();
-            showModernAlert(`Soal berhasil didistribusikan ke ${targetClasses.length} rombel (${targetClasses.join(', ')})!`, 'Berhasil', 'success');
+            showModernAlert(`Soal berhasil didistribusikan ke ${targetClasses.length} rombel!`, 'Berhasil', 'success');
         } else {
             showModernAlert('Gagal mendistribusikan soal: ' + insertErr.message, 'Gagal', 'error');
         }
         return;
     }
 
-    const { error } = await client.from('exams').update({ student_class, subject_name, form_url, start_time, end_time }).eq('id', id);
+    const { error } = await client
+        .from('exams')
+        .update({ student_class, subject_name, form_url, start_time, end_time })
+        .in('id', rawIds);
+
     if (!error) {
         closeEditModal('editExamModal');
         await fetchExams();
@@ -656,45 +786,41 @@ if (addExamForm) {
         const client = getSupabase();
         if (!client) return;
 
-        const student_class = document.getElementById('inputClass').value;
+        const selectedClass = document.getElementById('inputClass').value;
+        const multiClasses = getSelectedMultiClasses();
         const subject_name = document.getElementById('inputSubject').value.trim();
         const form_url = document.getElementById('inputUrl').value.trim();
         const start_time = document.getElementById('inputStartTime').value ? new Date(document.getElementById('inputStartTime').value).toISOString() : null;
         const end_time = document.getElementById('inputEndTime').value ? new Date(document.getElementById('inputEndTime').value).toISOString() : null;
 
-        // JIKA MEMILIH "SEMUA": Otomatis pecah dan simpan 1 baris per rombel agar 100% terbaca di APK siswa
-        if (student_class === 'SEMUA') {
-            const targetClasses = await getAvailableClassesForCurrentServer(client);
-            const rowsToInsert = targetClasses.map(cls => ({
-                student_class: cls,
-                subject_name,
-                form_url,
-                start_time,
-                end_time,
-                is_active: true
-            }));
-
-            const { error } = await client.from('exams').insert(rowsToInsert);
-            if (!error) {
-                addExamForm.reset();
-                await fetchExams();
-                showModernAlert(
-                    `Soal ujian berhasil ditambahkan untuk seluruh ${targetClasses.length} rombel (${targetClasses.join(', ')})!`,
-                    'Berhasil',
-                    'success'
-                );
-            } else {
-                showModernAlert('Gagal menambahkan soal massal: ' + error.message, 'Gagal', 'error');
-            }
-            return;
+        let targetClasses = [];
+        if (multiClasses.length > 0) {
+            targetClasses = [...new Set(multiClasses)];
+        } else if (selectedClass === 'SEMUA') {
+            targetClasses = await getAvailableClassesForCurrentServer(client);
+        } else {
+            targetClasses = [selectedClass];
         }
 
-        // JIKA MEMILIH ROMBEL SPESIFIK
-        const { error } = await client.from('exams').insert([{ student_class, subject_name, form_url, start_time, end_time, is_active: true }]);
+        const rowsToInsert = targetClasses.map(cls => ({
+            student_class: cls,
+            subject_name,
+            form_url,
+            start_time,
+            end_time,
+            is_active: true
+        }));
+
+        const { error } = await client.from('exams').insert(rowsToInsert);
         if (!error) {
             addExamForm.reset();
+            selectAllMultiClasses(false);
             await fetchExams();
-            showModernAlert('Soal ujian berhasil ditambahkan!', 'Berhasil', 'success');
+            showModernAlert(
+                `Soal ujian berhasil ditambahkan untuk ${targetClasses.length} rombel (${targetClasses.join(', ')})!`,
+                'Berhasil',
+                'success'
+            );
         } else {
             showModernAlert('Gagal menambahkan soal: ' + error.message, 'Gagal', 'error');
         }
@@ -1002,9 +1128,36 @@ let filteredHistoryData = [];
 let currentHistoryPage = 1;
 let historyRowsPerPage = 25;
 
+function resolveExamSubjectName(submissionRow) {
+    const rawSubject = String(
+        submissionRow?.subject_name || submissionRow?.subject_id || ''
+    ).trim();
+
+    if (!rawSubject) return 'Ujian CBT';
+
+    const matchExam = (allExamsData || []).find(e => {
+        const examId = e?.id !== undefined && e?.id !== null ? String(e.id).trim() : '';
+        const examName = String(e?.subject_name || e?.mata_pelajaran || '').trim();
+        return (
+            (examId && examId === rawSubject) ||
+            (examName && examName.toLowerCase() === rawSubject.toLowerCase())
+        );
+    });
+
+    if (matchExam && (matchExam.subject_name || matchExam.mata_pelajaran)) {
+        return String(matchExam.subject_name || matchExam.mata_pelajaran).trim();
+    }
+
+    return rawSubject;
+}
+
 async function fetchHistory() {
     const client = getSupabase();
     if (!client) return;
+
+    if (!allExamsData || allExamsData.length === 0) {
+        await fetchExams();
+    }
 
     const { data, error } = await client
         .from('exam_submissions')
@@ -1035,14 +1188,9 @@ function populateHistoryFilterOptions() {
 
     if (subjectSelect) {
         const currentSubject = subjectSelect.value;
-        const subjects = [...new Set(allHistoryData.map(h => {
-            const rawSubject = String(h.subject_name || h.subject_id || '').trim();
-            const matchExam = (allExamsData || []).find(e => 
-                String(e.id).trim() === rawSubject || 
-                (e.subject_name && e.subject_name.trim().toLowerCase() === rawSubject.toLowerCase())
-            );
-            return matchExam ? matchExam.subject_name : rawSubject;
-        }).filter(Boolean))].sort();
+        const subjects = [...new Set(
+            allHistoryData.map(h => resolveExamSubjectName(h)).filter(Boolean)
+        )].sort((a, b) => a.localeCompare(b, 'id'));
 
         subjectSelect.innerHTML = `<option value="">Semua Mata Pelajaran</option>` + 
             subjects.map(s => `<option value="${s}">${s}</option>`).join('');
@@ -1058,18 +1206,11 @@ function filterHistory() {
 
     filteredHistoryData = allHistoryData.filter(h => {
         const matchesSearch = !searchVal || 
-            (h.nisn && h.nisn.toLowerCase().includes(searchVal)) || 
-            (h.student_name && h.student_name.toLowerCase().includes(searchVal));
+            (h.nisn && String(h.nisn).toLowerCase().includes(searchVal)) || 
+            (h.student_name && String(h.student_name).toLowerCase().includes(searchVal));
 
         const matchesClass = !classVal || h.student_class === classVal;
-
-        const rawSubject = String(h.subject_name || h.subject_id || '').trim();
-        const matchExam = (allExamsData || []).find(e => 
-            String(e.id).trim() === rawSubject || 
-            (e.subject_name && e.subject_name.trim().toLowerCase() === rawSubject.toLowerCase())
-        );
-        const resolvedSubject = matchExam ? matchExam.subject_name : rawSubject;
-
+        const resolvedSubject = resolveExamSubjectName(h);
         const matchesSubject = !subjectVal || resolvedSubject === subjectVal;
 
         return matchesSearch && matchesClass && matchesSubject;
@@ -1081,7 +1222,7 @@ function filterHistory() {
         } else if (sortVal === 'nama_asc') {
             return (a.student_name || '').localeCompare(b.student_name || '');
         } else if (sortVal === 'nisn_asc') {
-            return (a.nisn || '').localeCompare(b.nisn || '', undefined, { numeric: true });
+            return String(a.nisn || '').localeCompare(String(b.nisn || ''), undefined, { numeric: true });
         } else if (sortVal === 'class_asc') {
             return (a.student_class || '').localeCompare(b.student_class || '');
         }
@@ -1109,12 +1250,7 @@ function renderHistoryTable() {
 
     if (pageData.length > 0) {
         tbody.innerHTML = pageData.map(h => {
-            const rawSubject = String(h.subject_name || h.subject_id || '').trim();
-            const matchExam = (allExamsData || []).find(e => 
-                String(e.id).trim() === rawSubject || 
-                (e.subject_name && e.subject_name.trim().toLowerCase() === rawSubject.toLowerCase())
-            );
-            const displaySubjectName = matchExam ? matchExam.subject_name : (rawSubject || 'Ujian CBT');
+            const displaySubjectName = resolveExamSubjectName(h);
 
             return `
             <tr class="hover:bg-slate-50 transition border-b border-slate-100">
