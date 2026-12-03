@@ -607,6 +607,13 @@ function renderExamTable() {
 
         if (isMulti && isExpanded) {
             group.items.forEach(e => {
+                const singleEditPayload = encodeURIComponent(JSON.stringify({
+                    ids: [e.id],
+                    primary: e,
+                    isGroup: false
+                }));
+                const singleIdsJson = JSON.stringify([e.id]);
+
                 htmlRows += `
                     <tr class="bg-slate-50/70 hover:bg-slate-100/70 transition border-b border-slate-100 text-xs">
                         <td class="py-2.5 pl-8 pr-3.5 font-semibold text-slate-600">
@@ -615,7 +622,7 @@ function renderExamTable() {
                         </td>
                         <td class="py-2.5 px-3.5 text-slate-600 font-medium">${e.subject_name}</td>
                         <td class="py-2.5 px-3.5">
-                            <button type="button" onclick="toggleExamStatus([${e.id}], ${!e.is_active})" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition ${e.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
+                            <button type="button" onclick="toggleExamStatus(${singleIdsJson}, ${!e.is_active})" class="px-2.5 py-1 rounded-full text-[11px] font-bold transition ${e.is_active ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200' : 'bg-slate-200 text-slate-600 hover:bg-slate-300'}">
                                 ${e.is_active ? '🟢 Tampil' : '🔴 Disembunyikan'}
                             </button>
                         </td>
@@ -623,8 +630,8 @@ function renderExamTable() {
                             ${formatScheduleText(e.start_time, e.end_time)}
                         </td>
                         <td class="py-2.5 px-3.5 text-center whitespace-nowrap space-x-1">
-                            <button type="button" onclick="openEditExamModal(${JSON.stringify(e)})" class="text-[11px] bg-amber-50 text-amber-700 hover:bg-amber-100 font-semibold px-2.5 py-1 rounded-md transition">Edit</button>
-                            <button type="button" onclick="deleteExam([${e.id}], false)" class="text-[11px] bg-rose-50 text-rose-600 hover:bg-rose-100 font-semibold px-2.5 py-1 rounded-md transition">Hapus</button>
+                            <button type="button" onclick="openEditExamModalFromEncoded('${singleEditPayload}')" class="text-[11px] bg-amber-50 text-amber-700 hover:bg-amber-100 font-semibold px-2.5 py-1 rounded-md transition">Edit</button>
+                            <button type="button" onclick="deleteExam(${singleIdsJson}, false)" class="text-[11px] bg-rose-50 text-rose-600 hover:bg-rose-100 font-semibold px-2.5 py-1 rounded-md transition">Hapus</button>
                         </td>
                     </tr>`;
             });
@@ -662,9 +669,14 @@ async function deleteExam(ids, isBulk = false) {
 function openEditExamModalFromEncoded(encodedStr) {
     try {
         const payload = JSON.parse(decodeURIComponent(encodedStr));
-        openEditExamModal(payload.primary, payload.ids, payload.isGroup);
+        if (payload && payload.primary) {
+            openEditExamModal(payload.primary, payload.ids || null, Boolean(payload.isGroup));
+        } else {
+            openEditExamModal(payload, null, false);
+        }
     } catch (err) {
         console.error('Gagal membuka modal edit:', err);
+        showModernAlert('Gagal memuat data untuk diedit.', 'Kesalahan', 'error');
     }
 }
 
