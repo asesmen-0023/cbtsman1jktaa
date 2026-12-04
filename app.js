@@ -578,7 +578,6 @@ function renderExamTable() {
                 <td class="p-3.5">${rombelBadge}</td>
                 <td class="p-3.5">
                     <div class="font-bold text-slate-800 text-sm">${group.subject_name}</div>
-                    ${group.form_url ? `<a href="${group.form_url}" target="_blank" rel="noopener" class="text-[11px] text-blue-600 hover:underline break-all">${group.form_url}</a>` : ''}
                 </td>
                 <td class="p-3.5">
                     <button type="button" onclick="toggleExamStatus(${JSON.stringify(allIds)}, ${!isAllActive})" class="px-3 py-1.5 rounded-full text-xs font-bold transition ${statusClass}">
