@@ -310,6 +310,7 @@ async function saveGlobalSettings(syncAll = false) {
 let allExamsData = [];
 let filteredExamsData = [];
 let expandedExamGroups = new Set();
+let editingGroupExams = [];
 
 async function fetchExams() {
     const client = getSupabase();
@@ -319,7 +320,7 @@ async function fetchExams() {
 
     if (!error && data) {
         allExamsData = data;
-        populateClassDropdowns();
+        await populateClassDropdowns();
         populateExamFilterOptions();
         filterExams();
     } else {
@@ -328,20 +329,9 @@ async function fetchExams() {
     }
 }
 
-// POPULATE DROPDOWN KELAS OTOMATIS SESUAI ANGKATAN ACTIVE SERVER
-function populateClassDropdowns() {
-    const serverKey = window.currentServerKey || (typeof getActiveServerKey === 'function' ? getActiveServerKey() : 'XI');
-    const selectEdit = document.getElementById('editClass');
-
-    let optionsHtml = `<option value="SEMUA">🌐 Semua Kelas di Angkatan Ini</option><optgroup label="Pilih Rombel Spesifik">`;
-    for (let i = 1; i <= 10; i++) {
-        optionsHtml += `<option value="${serverKey}-${i}">Kelas ${serverKey}-${i}</option>`;
-    }
-    optionsHtml += `</optgroup>`;
-
-    if (selectEdit) selectEdit.innerHTML = optionsHtml;
-
-    populateMultiClassCheckboxes();
+// POPULATE DROPDOWN / CHECKBOX KELAS OTOMATIS SESUAI ANGKATAN ACTIVE SERVER
+async function populateClassDropdowns() {
+    await populateMultiClassCheckboxes();
 }
 
 function toggleMultiClassDropdown(event) {
@@ -364,11 +354,17 @@ document.addEventListener('click', (event) => {
     const wrapper = document.getElementById('multiClassDropdownWrapper');
     const panel = document.getElementById('multiClassDropdownPanel');
     const arrow = document.getElementById('multiClassDropdownArrow');
-    if (!wrapper || !panel) return;
-
-    if (!wrapper.contains(event.target)) {
+    if (wrapper && panel && !wrapper.contains(event.target)) {
         panel.classList.add('hidden');
         if (arrow) arrow.classList.remove('rotate-180');
+    }
+
+    const editWrapper = document.getElementById('editMultiClassDropdownWrapper');
+    const editPanel = document.getElementById('editMultiClassDropdownPanel');
+    const editArrow = document.getElementById('editMultiClassDropdownArrow');
+    if (editWrapper && editPanel && !editWrapper.contains(event.target)) {
+        editPanel.classList.add('hidden');
+        if (editArrow) editArrow.classList.remove('rotate-180');
     }
 });
 
@@ -383,7 +379,7 @@ function syncMultiClassDropdownUI() {
 
     if (labelEl) {
         if (selected.length === 0) {
-            labelEl.innerText = '☑️ Pilih rombel (kosongkan = semua kelas angkatan)...';
+            labelEl.innerText = '☑️ Pilih kelas ...';
             labelEl.className = 'truncate text-slate-600';
         } else {
             labelEl.innerText = `✅ ${selected.length} Rombel: ${selected.join(', ')}`;
@@ -442,6 +438,97 @@ function selectAllMultiClasses(checked) {
         cb.checked = checked;
     });
     syncMultiClassDropdownUI();
+}
+
+// ==========================================
+// MULTI-CLASS CHECKBOX DI MODAL EDIT SOAL
+// ==========================================
+function toggleEditMultiClassDropdown(event) {
+    if (event) event.stopPropagation();
+    const panel = document.getElementById('editMultiClassDropdownPanel');
+    const arrow = document.getElementById('editMultiClassDropdownArrow');
+    if (!panel) return;
+
+    const isHidden = panel.classList.contains('hidden');
+    if (isHidden) {
+        panel.classList.remove('hidden');
+        if (arrow) arrow.classList.add('rotate-180');
+    } else {
+        panel.classList.add('hidden');
+        if (arrow) arrow.classList.remove('rotate-180');
+    }
+}
+
+function getSelectedEditMultiClasses() {
+    return Array.from(document.querySelectorAll('.edit-multi-class-cb:checked'))
+        .map(cb => cb.value.trim())
+        .filter(Boolean);
+}
+
+function syncEditMultiClassDropdownUI() {
+    const selected = getSelectedEditMultiClasses();
+    const labelEl = document.getElementById('editMultiClassDropdownLabel');
+    const badgeEl = document.getElementById('editMultiClassCountBadge');
+
+    if (badgeEl) {
+        badgeEl.innerText = `${selected.length} rombel dipilih`;
+    }
+
+    if (labelEl) {
+        if (selected.length === 0) {
+            labelEl.innerText = '☑️ Kosong = semua kelas angkatan';
+            labelEl.className = 'truncate text-slate-600';
+        } else {
+            labelEl.innerText = `✅ ${selected.length} Rombel: ${selected.join(', ')}`;
+            labelEl.className = 'truncate font-bold text-blue-700';
+        }
+    }
+
+    document.querySelectorAll('.edit-multi-class-cb').forEach(cb => {
+        const row = cb.closest('label');
+        if (!row) return;
+        if (cb.checked) {
+            row.className = 'flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-bold text-blue-800 cursor-pointer transition';
+        } else {
+            row.className = 'flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent text-xs font-semibold text-slate-700 cursor-pointer transition';
+        }
+    });
+}
+
+function selectAllEditMultiClasses(checked) {
+    document.querySelectorAll('.edit-multi-class-cb').forEach(cb => {
+        cb.checked = checked;
+    });
+    syncEditMultiClassDropdownUI();
+}
+
+async function populateEditMultiClassCheckboxes(preselectedClasses = []) {
+    const container = document.getElementById('editMultiClassCheckboxes');
+    if (!container) return;
+
+    const client = getSupabase();
+    const classes = await getAvailableClassesForCurrentServer(client);
+    const selectedSet = new Set(preselectedClasses.map(c => String(c).trim().toUpperCase()));
+
+    container.innerHTML = classes.map(cls => {
+        const isChecked = selectedSet.has(cls.toUpperCase());
+        return `
+        <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 border border-transparent text-xs font-semibold text-slate-700 cursor-pointer transition">
+            <span class="flex items-center gap-2">
+                <input
+                    type="checkbox"
+                    value="${cls}"
+                    ${isChecked ? 'checked' : ''}
+                    onchange="syncEditMultiClassDropdownUI()"
+                    class="edit-multi-class-cb rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                >
+                <span>Kelas ${cls}</span>
+            </span>
+            <span class="text-[10px] font-mono text-slate-400">${cls}</span>
+        </label>`;
+    }).join('');
+
+    syncEditMultiClassDropdownUI();
 }
 
 // POPULATE OPTION FILTER KELAS DI TOOLBAR
@@ -672,14 +759,26 @@ function openEditExamModalFromEncoded(encodedStr) {
     }
 }
 
-function openEditExamModal(exam, groupIds = null, isGroup = false) {
+async function openEditExamModal(exam, groupIds = null, isGroup = false) {
     const idsToUpdate = Array.isArray(groupIds) && groupIds.length > 0 ? groupIds : [exam.id];
+    editingGroupExams = (allExamsData || []).filter(item => idsToUpdate.includes(item.id));
+    if (editingGroupExams.length === 0 && exam) {
+        editingGroupExams = [exam];
+    }
+
+    const preselected = editingGroupExams
+        .map(item => item.student_class)
+        .filter(cls => cls && cls !== 'SEMUA');
+
     document.getElementById('editExamId').value = idsToUpdate.join(',');
-    document.getElementById('editClass').value = isGroup ? 'SEMUA' : (exam.student_class || 'SEMUA');
     document.getElementById('editSubject').value = exam.subject_name || '';
     document.getElementById('editUrl').value = exam.form_url || '';
     document.getElementById('editStartTime').value = exam.start_time ? exam.start_time.slice(0, 16) : '';
     document.getElementById('editEndTime').value = exam.end_time ? exam.end_time.slice(0, 16) : '';
+    document.getElementById('editMultiClassDropdownPanel')?.classList.add('hidden');
+    document.getElementById('editMultiClassDropdownArrow')?.classList.remove('rotate-180');
+
+    await populateEditMultiClassCheckboxes(preselected);
     document.getElementById('editExamModal')?.classList.remove('hidden');
 }
 
@@ -724,63 +823,85 @@ document.getElementById('editExamForm')?.addEventListener('submit', async (e) =>
         .map(v => parseInt(v.trim(), 10))
         .filter(n => !Number.isNaN(n));
 
-    const student_class = document.getElementById('editClass').value;
+    const checkedClasses = [...new Set(getSelectedEditMultiClasses())];
+    const targetClasses = checkedClasses.length > 0
+        ? checkedClasses
+        : await getAvailableClassesForCurrentServer(client);
+
     const subject_name = document.getElementById('editSubject').value.trim();
     const form_url = document.getElementById('editUrl').value.trim();
-    const start_time = document.getElementById('editStartTime').value ? new Date(document.getElementById('editStartTime').value).toISOString() : null;
-    const end_time = document.getElementById('editEndTime').value ? new Date(document.getElementById('editEndTime').value).toISOString() : null;
+    const start_time = document.getElementById('editStartTime').value
+        ? new Date(document.getElementById('editStartTime').value).toISOString()
+        : null;
+    const end_time = document.getElementById('editEndTime').value
+        ? new Date(document.getElementById('editEndTime').value).toISOString()
+        : null;
 
-    if (student_class === 'SEMUA' && rawIds.length > 1) {
-        const { error } = await client
-            .from('exams')
-            .update({ subject_name, form_url, start_time, end_time })
-            .in('id', rawIds);
+    const existingItems = editingGroupExams.length > 0
+        ? editingGroupExams
+        : (allExamsData || []).filter(item => rawIds.includes(item.id));
 
-        if (!error) {
-            closeEditModal('editExamModal');
-            await fetchExams();
-            showModernAlert(`Perubahan berhasil diterapkan ke seluruh ${rawIds.length} rombel!`, 'Berhasil', 'success');
-        } else {
-            showModernAlert('Gagal mengupdate soal massal: ' + error.message, 'Gagal', 'error');
+    const existingByClass = new Map();
+    existingItems.forEach(item => {
+        if (item.student_class) {
+            existingByClass.set(String(item.student_class).trim().toUpperCase(), item);
         }
-        return;
-    }
+    });
 
-    if (student_class === 'SEMUA') {
-        const targetClasses = await getAvailableClassesForCurrentServer(client);
-        const rowsToInsert = targetClasses.map(cls => ({
-            student_class: cls,
-            subject_name,
-            form_url,
-            start_time,
-            end_time,
-            is_active: true
-        }));
+    const targetUpperSet = new Set(targetClasses.map(c => c.toUpperCase()));
+    const idsToDelete = existingItems
+        .filter(item => !targetUpperSet.has(String(item.student_class || '').trim().toUpperCase()))
+        .map(item => item.id);
 
-        const { error: insertErr } = await client.from('exams').insert(rowsToInsert);
-        if (!insertErr) {
-            if (rawIds.length > 0) await client.from('exams').delete().in('id', rawIds);
-            closeEditModal('editExamModal');
-            await fetchExams();
-            showModernAlert(`Soal berhasil didistribusikan ke ${targetClasses.length} rombel!`, 'Berhasil', 'success');
+    const rowsToInsert = [];
+
+    for (const cls of targetClasses) {
+        const matched = existingByClass.get(cls.toUpperCase());
+        if (matched) {
+            const { error: updErr } = await client
+                .from('exams')
+                .update({ student_class: cls, subject_name, form_url, start_time, end_time })
+                .eq('id', matched.id);
+            if (updErr) {
+                showModernAlert('Gagal mengupdate soal: ' + updErr.message, 'Gagal', 'error');
+                return;
+            }
         } else {
-            showModernAlert('Gagal mendistribusikan soal: ' + insertErr.message, 'Gagal', 'error');
+            rowsToInsert.push({
+                student_class: cls,
+                subject_name,
+                form_url,
+                start_time,
+                end_time,
+                is_active: existingItems[0]?.is_active ?? true
+            });
         }
-        return;
     }
 
-    const { error } = await client
-        .from('exams')
-        .update({ student_class, subject_name, form_url, start_time, end_time })
-        .in('id', rawIds);
-
-    if (!error) {
-        closeEditModal('editExamModal');
-        await fetchExams();
-        showModernAlert('Data soal berhasil diperbarui!', 'Berhasil', 'success');
-    } else {
-        showModernAlert('Gagal mengupdate soal: ' + error.message, 'Gagal', 'error');
+    if (rowsToInsert.length > 0) {
+        const { error: insErr } = await client.from('exams').insert(rowsToInsert);
+        if (insErr) {
+            showModernAlert('Gagal menambah rombel soal: ' + insErr.message, 'Gagal', 'error');
+            return;
+        }
     }
+
+    if (idsToDelete.length > 0) {
+        const { error: delErr } = await client.from('exams').delete().in('id', idsToDelete);
+        if (delErr) {
+            showModernAlert('Gagal menghapus rombel yang tidak dipilih: ' + delErr.message, 'Gagal', 'error');
+            return;
+        }
+    }
+
+    editingGroupExams = [];
+    closeEditModal('editExamModal');
+    await fetchExams();
+    showModernAlert(
+        `Perubahan soal berhasil disimpan untuk ${targetClasses.length} rombel (${targetClasses.join(', ')})!`,
+        'Berhasil',
+        'success'
+    );
 });
 
 const addExamForm = document.getElementById('addExamForm');
@@ -852,6 +973,7 @@ async function fetchStudents() {
     if (!error && data) {
         allStudentsData = data;
         populateClassFilterOptions();
+        await populateMultiClassCheckboxes();
         filterStudents();
     } else {
         allStudentsData = [];
